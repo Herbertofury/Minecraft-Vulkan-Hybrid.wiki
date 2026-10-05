@@ -18,6 +18,6 @@ These are still-scene CPU RenderTick END intervals at unchanged 1920x1080, RD16/
 
 The earlier complete-pack NVIDIA OpenGL candidate remains rejected: median FPS 219.39 to 175.22, despite repeated startup 166.40 to 152.82 seconds. Historical Linux/Mesa or rejected missing-grass captures do not establish current native success. Original accepted 2.4.10 and archives remain unchanged.
 
-Current published source: [16f39e03da1fcfe404b781191fe94d0fd1bc52bd](https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/commit/16f39e03da1fcfe404b781191fe94d0fd1bc52bd). Its build/production checks are [running in CI](https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/actions/runs/37284313250); the prior 4049e54 runs passed. All development resource metadata is format 15.
+Current published source: [16f39e03da1fcfe404b781191fe94d0fd1bc52bd](https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/commit/16f39e03da1fcfe404b781191fe94d0fd1bc52bd). Its build/production checks are [passed in CI](https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/actions/runs/37284313250); the prior 4049e54 runs passed. All development resource metadata is format 15.
 
 The durable source pointer is prepared in [ProjectDump PR #30](https://github.com/Herbertofury/ProjectDump/pull/30). ProjectDump's hourly wiki mirror overwrites direct edits; that pointer still awaits separately authorized merge. This migration does not change access permissions or publish private mod assets.
