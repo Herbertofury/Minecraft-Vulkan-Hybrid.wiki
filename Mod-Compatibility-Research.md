@@ -865,3 +865,20 @@ Only promote after matched frame-time distributions show a benefit with the full
 ## Lodestone: exact array-overload transport detail
 
 The original ShaderDataBuffer.upload caller uses glBufferSubData(int, long, float[]), JVM descriptor (IJ[F)V. The inspected NativeBufferObjectApi exposes ByteBuffer/FloatBuffer/IntBuffer/ShortBuffer overloads, not float[]. A direct owner-only rewrite needs a matching array adapter as well as typed texel descriptors. Preserve array extent, byte overflow/range checks, native float representation and existing COW/lifetime semantics; do not retain a Java array pointer beyond a synchronous copy. This is an additional ABI requirement, not a GPU result.
+
+
+---
+
+# Preserve the existing exact texture-span helper
+
+2026-10-15. Compiled and exercised the unmodified TextureUploadSpan.java from Hari commit 98a85a89cb792d1d335b095ed774cf71773126fc with an original Java 21 host harness. No game, renderer or Vulkan API executed.
+
+100,000 deterministic randomized valid rectangle layouts matched independently calculated offsets/spans. Nine invalid/overflow cases were rejected. A padded-row fixture confirmed that final-row trailing padding is excluded: width 3, height 2, row length 8, four bytes per pixel consumes 44 bytes, not 64.
+
+This is positive evidence for this small arithmetic helper, not a new bug or performance gain. Future upload adapters should reuse its checked arithmetic where applicable instead of replacing it with width × height × bytes-per-pixel for padded source data.
+
+Its contract does not model every OpenGL pixel-store rule. Caller-side conversion/alignment, buffer position/remaining, packed formats, negative coordinates, actual image extent, row pitch and GPU synchronization remain separate obligations. The test does not validate those callers or whole-mod uploads. Host Java 21 is not the pack's Java 17 runtime qualification.
+
+Source: https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/source/forge/src/main/java/net/vulkanmod/vulkan/texture/TextureUploadSpan.java
+
+Original harness: span-probe/TextureSpanProbe.java. Result: texture-span-probe.json. Project source and compiled classes are excluded from the handoff archive.
