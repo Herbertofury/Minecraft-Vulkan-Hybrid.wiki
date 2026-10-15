@@ -405,3 +405,47 @@ FDMusicPart's render update schedules a ChannelHandle callback to query playback
 - https://github.com/FINDERFEED/FDLib/blob/76e5e3159c2857208732d4acad254a4f71d2eb2f/src/main/java/com/finderfeed/fdlib/systems/music/FDMusicPart.java
 
 No pack changes, upstream issue submissions, local worker interruption or performance claim. Reconcile local/version state first and contribute a minimal qualified fix upstream if authorized through that workflow.
+
+
+# Arcana: qualify complete render phases, not just GL symbols
+
+2026-10-15. Inspected public source commit b2303e62a2f32030b1a604266e043d8b24e85b24. The installed audit names Arcana 1.1.4-loader-hybrid; this public snapshot's version.properties says VERSION_NAME=1.1 / VERSION_INCREMENT=7. Exact official installed-bytecode mapping is unresolved. No source build or mod execution occurred.
+
+## Additional world pass is a real source-level boundary
+
+MixinGameRenderer injects before the normal GameRenderer.renderLevel call. When advanced rendering is active, its callback creates/resizes a stencil-enabled target, changes render-hand/light/outline-related state, invokes another renderLevel itself, copies output, and restores state before the original invocation proceeds. This means one displayed frame can contain multiple world-render phases.
+
+Therefore Hari/Create's proposed CPU caches must not mean "one world snapshot per presented frame regardless of pass". Cache immutable topology separately, and qualify view-dependent culling, matrices, origin, target dimensions, lighting, material preparation and transient GPU resources by the actual view/pass. Reusing geometry bytes may be valid while reusing a view-dependent result is not. Test Create contraptions visible in the advanced scope as well as the main view.
+
+The additional pass is intentional functionality, not automatically waste. Removing it to inflate FPS would violate feature parity. Investigate common immutable preparation and bounded dirty-data reuse while preserving genuinely distinct rendering.
+
+## Essential native contracts for this source route
+
+- Scope rendering copies stencil from the main target, reads/restores viewport and depth/blend state, applies a custom shader, and restores its previous shader/projection state.
+- RenderHelper.copyStencil preserves separate read and draw bindings and the stencil write mask. Exercise them with distinct initial targets.
+- Flashlight rendering backs up/copies depth and fits stencil across its targets. Test combined depth/stencil ownership, resize and render-target retirement.
+- Thermal and night-vision variants alter lighting plus shader uniforms. A colored fullscreen quad is insufficient proof of their original behavior.
+- Exercise interrupted/error paths in the extra world pass. The inspected callback's state restoration is sequential rather than one enclosing finally; an exception can leave partially switched state. A compatible bridge must not swallow failures and continue into corrupted rendering.
+
+## Avoid false priorities
+
+The source contains legacy immediate-mode helper functions such as drawFullscreenQuad and an RGB/depth-stencil framebuffer factory. A source-wide call search found definitions but no direct Java/Kotlin call sites for drawFullscreenQuad, createFramebuffer or copyAndScaleFramebuffer in this snapshot. Reflection/generated/official protected components can change reachability. Do not treat these helpers as proven hot paths, or waive their bytecode APIs without exact installed-artifact analysis.
+
+The author's public-source notice says source builds omit protected gunpack/skill-pack loading components. Do not replace the official pack artifact with a locally built "compatible" version that quietly loses this functionality. Work against supported public rendering contracts and preserve installed content support; no protection bypass is proposed.
+
+## Targeted original-feature matrix
+
+1. Advanced rendering off/on; normal scope, thermal, night vision, multiple ocular nodes.
+2. Create moving machinery in both main and scope views, plus translucent and outlined entities.
+3. Two distinct read/draw framebuffers before the helper; verify expected exit bindings.
+4. Resize/fullscreen, GUI scale, reload, world switch, shader compile failure and target reallocation.
+5. Flashlights and beam/weapon effects with depth/stencil occlusion.
+6. Known-good official gunpack with original feature parity; separately classify TaCZ-addon weapon-data conflicts rather than blaming Vulkan.
+
+Sources:
+- https://github.com/Hamster-Baron/TACZ-Arcana/tree/b2303e62a2f32030b1a604266e043d8b24e85b24
+- https://github.com/Hamster-Baron/TACZ-Arcana/blob/b2303e62a2f32030b1a604266e043d8b24e85b24/client/src/main/java/group/taczexpands/client/mixin/MixinGameRenderer.java
+- https://github.com/Hamster-Baron/TACZ-Arcana/blob/b2303e62a2f32030b1a604266e043d8b24e85b24/client/src/main/kotlin/group/taczexpands/client/util/RenderHelper.kt
+- https://www.curseforge.com/minecraft/mc-mods/tacz-arcana-timeless-and-classics-guns/files/8215461
+
+No runtime profile, original-feature pass or FPS improvement has been measured.
