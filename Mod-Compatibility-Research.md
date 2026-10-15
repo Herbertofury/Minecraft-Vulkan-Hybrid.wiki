@@ -823,3 +823,40 @@ The source already has tooltip and light caches with entity-removal cleanup. Do 
 The same description also advertises fewer spawns/worldgen features, simplified plant models, AI/gravity changes for selected entities, muted whispers and a dimension-resource override. Those changes prevent recommending the whole patch as meeting the owner's unchanged-features/visuals requirement. Config toggles are advertised, but their coverage/defaults and interactions are unverified.
 
 Do not install it over the custom Macabre artifact or stack competing patches blindly. Isolate semantics-preserving fixes, compare against the user's existing Eye/UI/QoL changes, and retain original models, sounds, encounter density and behavior. Any deliberate gameplay/visual option belongs in an explicit optional setting, not a hidden performance shortcut. This does not establish Vulkan compatibility or an FPS gain.
+
+
+---
+
+# Data Anchor: exact client tick traversal, not an OpenGL problem
+
+2026-10-15. Original Data_Anchor-forge-1.20.1-1.0.0.23.jar SHA-256: 9169d2387acc9cf00d6747fdf4b43111dde99ac5ca00f84de687d8d5502c23c7. The exact client LevelMixin.class SHA-256 is e1fabb38fbe0302d1cc79b26812da3730265717f8316ffc7c5e2b4453907163a. CFR static inspection confirms the traversal below; target classes were not executed.
+
+Supporting author source at fdcc773df6b1cb4f55fdd6fc154ef12660ce36d8: https://github.com/CorgiTaco/Data-Anchor/tree/fdcc773df6b1cb4f55fdd6fc154ef12660ce36d8 . Adjacent lifecycle conclusions come from this source; only the named client mixin was independently checked against the release class in this step.
+
+## Confirmed work
+
+At Level.tickBlockEntities RETURN on the client, the mixin walks the entire ClientChunkCache AtomicReferenceArray. For every non-null chunk it enumerates tracked-data keys and invokes eligible TickableTrackedData. It also traverses every block entity in that chunk, enumerates its tracked-data keys and invokes eligible tickable data. Even chunks/block entities with no tickable attachments incur traversal/discovery work.
+
+This is a client-tick path, not a render-frame loop. No timing or attribution to the earlier partial-pack FPS samples is established. The combined-library benchmark and unrelated background GPU activity cannot isolate this library's contribution.
+
+## Candidate: discovery on lifecycle changes, execution on the existing tick
+
+Maintain an index of client-loaded chunks/block entities with actual TickableTrackedData, updated when containers are created/replaced and owners load/unload. Keep exactly the same tick phase, eligibility and call count. Empty registries or containers may permit a cheap fast path after their lifecycle contracts are established.
+
+Do not build the index by dropping initialization or factory callbacks. In the supporting source, chunk containers are explicitly created during construction and block-entity containers on setLevel; the generic container also has an optional lazy mode. Preserve all those behaviors and verify exact installed classes before implementing hooks.
+
+Keep TickableTrackedData.tick separate from PendingBlockEntityTick.blockEntityTick: the common mixin has a distinct callback around actual block-entity ticking. Coalescing these as if they were duplicates could change behavior.
+
+## No-loss details that matter
+
+- Chunk-cache slots can be reused after movement or view-distance changes. Bind index entries to the exact chunk instance and level generation, not coordinates alone.
+- Remove/unregister before an old object can tick after unload; dimension switches must release all references.
+- Preserve effective iteration ordering, especially if replacing per-chunk map traversal with a global insertion-ordered list. Rebuild discovery order on structural changes if needed.
+- Handle attachment/container recreation and registrations at the actual supported lifecycle point. Don't cache a permanent empty result before registration is complete.
+- Keep client/server ownership and the server tick path separate. Do not disable attachments merely because they are invisible to the renderer.
+
+## Measurement and acceptance
+
+Add low-overhead aggregate counters for chunk slots visited, block entities visited, keys examined, absent lookups and actual tick callbacks. Measure time on the same scene with the same dependents, first with zero tickable data and then representative chunk/block-entity attachments. Trace exactly-once callback sequences through load, movement, view-distance changes, removal and dimension changes. Verify save/network behavior remains identical.
+
+Only promote after matched frame-time distributions show a benefit with the full intended pack. This finding needs no Vulkan API workaround and does not justify removing Data Anchor or its dependent mods. No production code changed.
