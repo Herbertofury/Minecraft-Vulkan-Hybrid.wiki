@@ -649,3 +649,49 @@ Measure getHandle/hash invocation counts, allocated bytes and CPU time at the re
 
 
 A concrete, uncompiled draft for the existing GPU suite is available at [Queued PBO Regression Draft](https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/wiki/Queued-PBO-Regression-Draft). It has not passed a GPU test.
+
+---
+
+# Native vertex draws: reduce repeated CPU work without removing compatibility
+
+2026-10-15. Static review of active integration/dimensions/overlay at Hari commit 98a85a89cb792d1d335b095ed774cf71773126fc. No current pack profiling or GPU qualification. These are bounded optimization candidates, not proven FPS gains.
+
+## Observed implementation costs
+
+NativeVertexArrayApi.layout() constructs new attribute/binding lists and a TreeSet each call. NativeVertexLayout's immutable constructor copies lists and allocates validation sets. Both native arrays and indexed draws request this layout, build two TreeMaps for current storage/offsets, and derive attribute extent through streams per relevant binding. NativeUiRenderBridge then validates shader inputs with per-input searches, constructs a texture-unit list and a pipeline key, and binds vertex buffers one binding per Vulkan call.
+
+The existing pipeline map already reuses compatible entries; this is not a proposal to add a second shader compiler or indiscriminate global pipeline cache. The question is whether repeat CPU allocations and validation are hot enough to matter.
+
+## Priority A: immutable layout snapshot with explicit invalidation
+
+Cache the immutable layout per owned VAO. Invalidate when enabled attributes, attribute-to-binding mapping, format/integer interpretation, relative attribute offset/width, binding stride or divisor changes. Preserve deterministic ordering. Precompute per-binding maximum attribute extent while rebuilding.
+
+Buffer identities, data versions, byte offsets and storage replacements remain dynamic draw state. Changing these alone should not invalidate the structural layout, but MUST still resolve current storage, range validity and retirement on every draw. Zero-name binding resets stride in the inspected API, so handle that structural effect. Legacy pointer calls modify multiple structural fields and must participate in invalidation.
+
+Cache shader-layout validation only by immutable layout identity plus the actual linked program generation. Relinking, program retirement, device reset and any changed validation contract must invalidate it. Never skip image/sampler readiness, dynamic uniforms, current rendering pass or ownership checks merely because the layout matches.
+
+## Priority B: avoid duplicate format-capability queries
+
+legacyPointer calls format() and then calls glVertexAttribFormat/IFormat, which calls format() again. Each successful format() queries vkGetPhysicalDeviceFormatProperties. A validated Format object can be passed to an internal setter once; preserve current argument validation and error behavior.
+
+Consider a small format-feature cache tied to the physical device/device generation, populated from real driver queries. This is not a fabricated capability table and must not assume support merely from an enum. Handle failure results consistently and reset when the device changes. First measure call frequency: the source may run primarily during setup, so this may improve startup or resource churn more than steady-state FPS.
+
+## Priority C: batch only contiguous vertex binding runs
+
+Bindings 0,1,3,6,7 can be issued as three runs [0,1], [3], [6,7]. Do not compact them into 0..4; binding numbers are part of the shader/pipeline contract. Preserve buffers and offsets in corresponding order. Do not invent buffers for gaps. Reuse bounded stack scratch storage for arrays, respecting the actual device limits.
+
+Vulkan's vertex input guide separates binding descriptions from buffer binding, and vkCmdBindVertexBuffers updates a consecutive binding range. See [Khronos vertex input guide](https://docs.vulkan.org/guide/latest/vertex_input_data_processing.html) and [fixed-function vertex processing specification](https://docs.vulkan.org/spec/latest/chapters/fxvertex.html). Format capabilities must be queried against the real device; see [Khronos formats guide](https://docs.vulkan.org/guide/latest/formats.html).
+
+## Actual host-only model
+
+probe_vertex_layout_cache.py uses 10,000 deterministic synthetic state transitions. All 1,075 draw-time comparisons matched freshly reconstructed structural layout; 177 draws reused an unchanged layout. Sparse run flattening preserved binding indices. This validates only the authored model, not Java mutation coverage, GPU output or performance. The synthetic update distribution is not representative of the user's pack.
+
+## Integration acceptance
+
+- Trace every actual mutation path before adopting the cache, including legacy pointers, bulk bind, deletion/reset, disabled attributes, integer formats and non-unit divisors.
+- Keep current buffer COW/retirement behavior. Cached native handles must not outlive their owning storage generation.
+- Compare unchanged-VAO draws, per-draw offset changes, data replacement, sparse slots, relink, resize, multiple passes and malformed state.
+- Count layout rebuilds, validation cache hits, allocation bytes and Vulkan binding calls in matched runs. Verify pixel equality and validation-layer cleanliness before benchmarking complete pack frame-time distributions.
+- Do not conflate this generic native input path with all Create instancing paths; establish actual caller coverage first.
+
+Source paths: NativeVertexArrayApi.java, NativeUiRenderBridge.java under the active overlay's net/vulkanmod/gl, and net/vulkanmod/vulkan/shader/NativeVertexLayout.java. No production source was changed.
