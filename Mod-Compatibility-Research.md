@@ -810,3 +810,16 @@ The source already has tooltip and light caches with entity-removal cleanup. Do 
 - Config changes take effect without restart or stale eligibility; unknown registry IDs keep established behavior.
 - Apotheosis installed/uninstalled and item rarity changes; version 1.2.6 explicitly advertises an Apotheosis crash fix, so do not replace it with this older source build.
 - Count pending consumers, render-stage invocations, eligibility evaluations and allocation bytes. No FPS benefit is measured here.
+
+
+---
+
+# Macabre community patch: useful leads, not a no-loss drop-in
+
+2026-10-15. Author-description review only; this patch's binary/source has not been inspected or executed.
+
+[Macabre Fixes and Optimizations Patch](https://www.curseforge.com/minecraft/mc-mods/macabre-fixes-and-optimizations-patch) describes potential leads around repeated network synchronization, unnecessary boss sorting, duplicate delayed overlay work and null sound lookups. These deserve exact-version source and behavior review.
+
+The same description also advertises fewer spawns/worldgen features, simplified plant models, AI/gravity changes for selected entities, muted whispers and a dimension-resource override. Those changes prevent recommending the whole patch as meeting the owner's unchanged-features/visuals requirement. Config toggles are advertised, but their coverage/defaults and interactions are unverified.
+
+Do not install it over the custom Macabre artifact or stack competing patches blindly. Isolate semantics-preserving fixes, compare against the user's existing Eye/UI/QoL changes, and retain original models, sounds, encounter density and behavior. Any deliberate gameplay/visual option belongs in an explicit optional setting, not a hidden performance shortcut. This does not establish Vulkan compatibility or an FPS gain.
