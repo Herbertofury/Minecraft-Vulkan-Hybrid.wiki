@@ -114,3 +114,64 @@ Do this only after the remap correctness test passes. Measure total wait time, s
 - https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glMapBuffer.xml
 
 Public source may lag the interrupted engineer's local work. Reconcile before changing code, and extend the existing smoke suite instead of creating a competing compatibility layer.
+
+
+---
+
+# Physics transfer acceleration candidate
+
+Static inspection, 2026-10-15. Pristine Physics Mod 3.0.20 is not the pack's patched ProviderDetection-v1 artifact; compare exact class hashes before assuming equivalence.
+
+The inspected ArenaBuffer uploads through a staging buffer and calls glCopyBufferSubData; defragmentation can issue multiple copy operations for discontiguous ranges, then deletes the old buffer name. Hari's published NativeBufferObjectApi submits a Vulkan command and waits on its fence for each copy. If this exact path is hot in an active effect, many small transfers could serialize CPU/GPU work. The presence of these calls is not evidence of their runtime frequency.
+
+## Candidate implementation
+
+Instrument transfer count, bytes, per-call fence wait and defragmentation bursts. Where profiling confirms material overhead, batch ordered copies in the current frame or an explicitly ordered transfer submission, using range-level pending-writer tracking. Retain source/destination Store generations until completion; deletion of the old name must not free pending reads. Preserve visibility to subsequent vertex/index/shader/host consumers.
+
+Do not simply remove the wait: the present copy-on-write helper copies host pointers and assumes GPU writes are already complete. An asynchronous path requires either resolving pending GPU writes before host copies/maps or keeping preservation copies on the GPU with correct barriers. Track write-after-write and read-after-write dependencies. Respect same-buffer non-overlap rules and zero-byte operations. Keep immediate CPU-read semantics when the caller requests them.
+
+## Regression matrix
+
+- Small upload → same-frame draw → second upload → second draw: old and new consumers see their correct data.
+- Multiple discontiguous defrag ranges preserve byte order and untouched spans.
+- Delete source and destination names after recording; all pending work remains valid.
+- Read-only and partial writable map after copy return correct values.
+- ByteBuffer position/limit/remaining and typed element sizes are preserved; never use capacity as the universal transfer byte count.
+- Buffer reallocation and binding to another target maintain identity/version semantics.
+- Device teardown with queued work has zero leaks/use-after-free.
+
+Profile before/after at equal active effects and rendered output. Compare p95/p99 frame time, CPU wait, GPU duration, bytes copied and peak retained storage. Do not use a higher FPS from skipped debris/water/cloth as acceptance.
+
+Sources:
+- Official binary metadata: https://modrinth.com/mod/physicsmod
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/gl/NativeBufferObjectApi.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/gl/NativePixelBufferApi.java
+# Create native backend: targeted CPU-cost audit
+
+2026-10-15. Existing published NativeEngine/NativeWorldRenderer inspected; no local changes, runtime profile or gain claimed. Preserve the already working native backend and its light-cache gains. Previously rejected descriptor-batch13 work is not automatically reintroduced.
+
+## Evidence-backed candidates
+
+1. **Per-frame ordering and repeated sparse counts.** NativeEngine.render allocates an entry list, sorts by bias, builds a second list, and calls count repeatedly. NativeWorldRenderer.prepare/render count again; each count walks the sparse handle array. A topology-revision-qualified stable order and one immutable active snapshot per render phase may avoid redundant scans and allocations. Preserve insertion order for equal bias. Invalidate on instancer creation, retirement, embedding teardown and reload.
+2. **Unconditional instance serialization.** packOriginalInstances calls the original writer for every live handle each preparation. Handle already has a generation counter, but the inspected packing code does not use it. Evaluate a CPU-side packed-byte cache keyed by owner, slot identity and generation; copy into frame-owned snapshots or update explicitly safe dirty ranges. A constantly changing contraption may not benefit; benchmark static and animated scenes separately.
+3. **Sparse slot lifetime.** Deleted slots are retained/reused via free indices. Never use only slot index as the cache identity; deletion/stealing/reuse must invalidate data. Never densify away original target indices unless all consumers are updated together.
+4. **Global mutation monitor.** The static MUTATIONS lock spans preparation and rendering. Measure contention across world/Ponder/embedded contexts before changing it. Handle visibility/deletion/generation setters are not all guarded by that monitor, so moving to cached counts or parallel recording without a verified publication boundary risks stale visibility and snapshot inconsistency.
+
+## Safe experiment sequence
+
+- Capture CPU samples/allocation profile plus per-phase counters for sorting, count scans, packing, compute dispatch and draws at the same scene/workload.
+- First experiment: reuse scratch lists and cache stable ordering only. Clear retained references on reload/deletion; no cross-frame GPU slice reuse.
+- Second: derive counts and visibility from one phase-qualified snapshot after all required Flywheel plan work completes. Preserve selection/crumbling behavior and don't freeze animation for speed.
+- Third: generation-based serialized-byte reuse only after exact InstanceHandle writer contract and generation publication are verified. Byte compare original and optimized packing on each fixture during qualification.
+- Compare unchanged scene, rotating contraption, Ponder, moving embedding, sparse deletion/reuse, stolen handles, origin shift, resource reload, breaking overlays and dense machinery.
+
+## Acceptance
+
+Same visible instance IDs, original packed bytes, lighting, animation phases, bounding behavior and material order. No leaked objects after reload. Equal-size workload; no culling/fidelity reduction. Show CPU and GPU timing separately, allocation counts, medians and p95/p99. Retain the prior implementation unless the matched improvement is real.
+
+Sources:
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/compat/native-flywheel-backend/src/main/java/mvhflywheelbackend/NativeEngine.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/compat/native-flywheel-backend/src/main/java/mvhflywheelbackend/NativeWorldRenderer.java
+- https://github.com/Engine-Room/Flywheel/tree/1.20.1/dev/common/src/api/java/dev/engine_room/flywheel/api/instance
+
+These are improvements to investigate, not grounds to remove Create or replace it with non-instanced rendering.
