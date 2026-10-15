@@ -860,3 +860,8 @@ Keep TickableTrackedData.tick separate from PendingBlockEntityTick.blockEntityTi
 Add low-overhead aggregate counters for chunk slots visited, block entities visited, keys examined, absent lookups and actual tick callbacks. Measure time on the same scene with the same dependents, first with zero tickable data and then representative chunk/block-entity attachments. Trace exactly-once callback sequences through load, movement, view-distance changes, removal and dimension changes. Verify save/network behavior remains identical.
 
 Only promote after matched frame-time distributions show a benefit with the full intended pack. This finding needs no Vulkan API workaround and does not justify removing Data Anchor or its dependent mods. No production code changed.
+
+
+## Lodestone: exact array-overload transport detail
+
+The original ShaderDataBuffer.upload caller uses glBufferSubData(int, long, float[]), JVM descriptor (IJ[F)V. The inspected NativeBufferObjectApi exposes ByteBuffer/FloatBuffer/IntBuffer/ShortBuffer overloads, not float[]. A direct owner-only rewrite needs a matching array adapter as well as typed texel descriptors. Preserve array extent, byte overflow/range checks, native float representation and existing COW/lifetime semantics; do not retain a Java array pointer beyond a synchronous copy. This is an additional ABI requirement, not a GPU result.
