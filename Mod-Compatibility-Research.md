@@ -695,3 +695,40 @@ probe_vertex_layout_cache.py uses 10,000 deterministic synthetic state transitio
 - Do not conflate this generic native input path with all Create instancing paths; establish actual caller coverage first.
 
 Source paths: NativeVertexArrayApi.java, NativeUiRenderBridge.java under the active overlay's net/vulkanmod/gl, and net/vulkanmod/vulkan/shader/NativeVertexLayout.java. No production source was changed.
+
+
+---
+
+# Native buffer placement: classify actual access before choosing faster memory
+
+2026-10-15. Hari overlay baseline 98a85a89cb792d1d335b095ed774cf71773126fc. Research only; no allocation policy changed, no device benchmark.
+
+## Current implementation
+
+NativePixelBufferApi.Store requests HOST_VISIBLE and HOST_COHERENT, prefers HOST_CACHED, and keeps the allocation mapped. NativeBufferObjectApi also uses this Store for vertex/index/uniform/storage/transfer usage. Thus one allocation policy serves pixel readback, upload, generic mapped buffers and native draw buffers. The actual selected memory type and heap have not been measured; these flags alone do not prove system RAM or device-local placement on the user's hardware.
+
+Its write path is not purely write-only: writable() copies old mapped bytes to a replacement whenever recorded readers exist. The generic API also supports read-only/read-write maps, and usage upgrading copies old storage. Therefore blindly selecting a write-combined allocation for every buffer may hurt these reads. Conversely, a repeatedly drawn static buffer may merit device-local storage, but the current direct-mapping API cannot simply return a device-only address.
+
+## External guidance, applied cautiously
+
+VMA distinguishes sequential CPU uploads, random host access and GPU-preferred resources. Its automatic memory selection requires explicit host access flags when mapping; permitting a transfer fallback requires the application to implement staging when the allocation is not host-visible. Unified-memory and discrete devices can have different best paths. See [VMA recommended usage patterns](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/usage_patterns.html) and [memory type selection](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/choosing_memory_type.html).
+
+That guidance does not make a one-flag change safe here. Audit the bundled VMA/LWJGL version and all map/read/COW consumers first.
+
+## A measurable next experiment
+
+Instrument existing allocation decisions with resource role, size, selected memory type/property flags, heap, bytes written/read, COW replacement bytes, transfer count and time waiting for completion. Aggregate counters; avoid per-draw logging. Separate actual device timings from host allocation/marshalling time.
+
+Then compare on a representative disposable renderer fixture:
+1. Existing coherent/cached policy as the compatibility baseline.
+2. Sequential upload allocations only for proven write-only staging roles, with no accidental read-modify-write access.
+3. Device-local mirrors for long-lived, repeatedly read draw data, using bounded staging and generation-qualified dirty ranges.
+4. Host-readable readback allocations kept separate from write-only upload roles.
+
+Preserve explicit read-map synchronization, partial updates, COW snapshot semantics, pointer validity, coherent/noncoherent cache maintenance, deletion and device-loss cleanup. If the chosen memory is noncoherent, correct flush/invalidate and atom-aligned ranges are mandatory; do not drop the existing coherent requirement without implementing them.
+
+Device-local mirrors introduce extra memory and transfer cost. Small frequently changed buffers may regress. A full-buffer COW copy can dominate a tiny partial write; any dirty-range optimization must preserve untouched bytes and every recorded reader. Pooling or ring allocation must remain bounded and retire by actual GPU completion, not frame-number guesses.
+
+## Qualification threshold
+
+Keep original mod features, public API semantics and pixel output. Require controlled CPU/GPU timing and p95/p99 frame-time comparison, actual selected heaps and peak bytes. Reject policies that improve one synthetic transfer but regress Physics, Xaero uploads, Essential UI or long-session memory. No FPS improvement is established by this report.
