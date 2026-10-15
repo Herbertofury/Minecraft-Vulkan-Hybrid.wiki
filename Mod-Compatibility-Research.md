@@ -536,3 +536,31 @@ Sources:
 - https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/gl/GlTexture.java
 
 Counts are constant-pool references, not dynamic invocation counts. Downloaded payloads and decompiled implementation bodies remain private analysis materials.
+
+
+# Supplementaries: the inspected GL call belongs to an optional map-atlas hook
+
+2026-10-15. Downloaded exact official supplementaries-1.20-3.1.43-forge.jar from Modrinth release S0TIJ1hU and verified SHA-512. It matches the older audit's filename/version, not a complete current installed-file hash qualification. JAR SHA-256: 6132fc23a2fe1da0ca57439b35526ee9a1a8d898397ff8e61b2d08fb951cdf6a.
+
+The audit's direct GL caller, CompatIFMapTextureMixin2, is annotated OptionalMixin for ImmediatelyFast's map-atlas-generation mixin and wraps its updateAtlasTexture handler. It processes colored/lighted map texture data, delegates the image upload, and conditionally generates mipmaps when autoClose is false and mipmap is true. This is not evidence that every ordinary Supplementaries frame calls raw GL or that the optional path is active in the user's native pack.
+
+Class SHA-256: 45a0896513a881159108768c491cfa798e595f230f3a5947fd581ee44423bd53.
+
+## Native implementation requirements
+
+- Verify actual optional-mixin activation and transformed call coverage. Don't install an otherwise incompatible ImmediatelyFast build just to activate this fixture.
+- Reuse Hari's native mipmap generation for the real bound texture and preserve upload-before-mipmap ordering. Do not waive the archive or turn mip generation into a no-op.
+- Keep colored/lighted map processing and the delegated upload exactly once, including subregion offsets and lifetime/autoClose behavior.
+- Test partial atlas updates, multiple maps, color/light changes, GUI/item-frame views, reload and texture retirement.
+- The inspected helper toggles Moonlight's map-mipmap state before/after its work without an enclosing finally. Include upload/generation failure tests so a failed optional path cannot leave the flag enabled for later unrelated images.
+
+## Performance experiment only if this path is actually used
+
+Multiple tile uploads can potentially repeat full-atlas mip generation or stream flushing. Count by atlas identity/generation and first sampling point. Coalescing work is valid only when all relevant writes are complete before every dependent sample/readback; don't defer past an intervening draw, merge different textures, or skip required mip content. Prove identical mip levels and map appearance before claiming a saving.
+
+This refines the earlier conservative raw-call inventory. Optional code is neither automatic incompatibility nor automatic safety; distinguish static discovery from original-feature execution.
+
+Sources:
+- https://modrinth.com/mod/supplementaries/version/S0TIJ1hU
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/gl/GlTexture.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/gl/NativePixelBufferApi.java
