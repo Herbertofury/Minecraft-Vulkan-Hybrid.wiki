@@ -6,7 +6,7 @@ Snapshot: 2026-10-15. **28 official Modrinth artifacts from 23 projects download
 |---|---|---|
 | Blueprint 7.1.5 | JAR + source; animation/event/shader paths, no direct GL in initial scan | Separate CPU profile and original animation/render features |
 | CorgiLib 4.0.3.6 | JAR + source; newer version removed old ImGui integration | Verify installed version, scheduled-tick behavior and dependents |
-| Data Anchor 1.0.0.23 | JAR + source; initial scan did not identify direct graphics calls | Data/network/save lifecycle and isolated cost |
+| Data Anchor 1.0.0.23 | Exact client mixin scans client chunk slots, tracked keys and block entities each client tick; no direct GL in initial scan | Lifecycle-indexed tick candidates, exactly-once callbacks and isolated CPU cost |
 | FDLib 1.0.9 | JAR + source; post effects and two verified redundant audio-work patterns | Audio state/fade tests and effect reload/lifetime |
 | Essential 1.5.0.1 | Nested payload; three existing caller pins match; extra screenshot backend inspected | Original UI/FBO features; native screenshot queue/context ownership |
 | Xaero World Map 1.46.0 / 1.47.0 | Pinned helper matches; PBO paths and bounded calibration waits | Queued remap correctness and actual map update behavior |
