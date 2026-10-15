@@ -257,3 +257,117 @@ Small static call counts do not prove the whole mod is easy or safe. Reuse exist
 - https://docs.vulkan.org/refpages/latest/refpages/source/VkBufferViewCreateInfo.html
 - https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/compat/opengl/GlFunctionRegistry.java
 - Official release metadata and hash-verified downloads are recorded in the research manifest; no third-party binary/source is redistributed with the handoff.
+
+
+# Post-effect lifetime and state audit
+
+2026-10-15. Published commit 98a85a89cb792d1d335b095ed774cf71773126fc inspected. These are source-level findings to reconcile with local work; no resource-leak magnitude or GPU failure was measured.
+
+## Pipeline/resource ownership needs a targeted reload test
+
+EffectInstanceM creates a native GraphicsPipeline, but its intercepted close method closes uniforms only. In contrast, the inspected ShaderInstanceM has an idempotent close guard and explicitly cleans its pipeline. GraphicsPipeline registers itself in the global PIPELINES collection, and its cleanup destroys shader modules, descriptors, native pipelines/layouts and removes that registration. A separate global owner might affect lifetime, so validate the complete runtime before declaring a leak fixed.
+
+EffectInstanceM.createShaders also opens vertex/fragment resources without a try-with-resources scope in the inspected method. Use deterministic stream closure, including error paths. Avoid relying on garbage collection to release resource-pack streams.
+
+### Qualification
+
+- Create and use a real FDLib/Lodestone-compatible post effect, close/reload it repeatedly, then let all frame fences retire.
+- Count live effect objects, registered pipelines, shader modules, descriptor pools/layouts and resource streams. Counts must return to the retained baseline rather than grow each cycle.
+- Inject compile failure between vertex and fragment creation, then recover with a valid effect.
+- Close twice, resize, switch world, reload resources and exit while prior commands are pending.
+- Use the existing frame-retirement mechanism for native resources still referenced by submitted work. Do not replace missing cleanup with immediate destruction that causes use-after-free.
+- Clear stale lastPipeline identity when appropriate and make ownership explicit; shared pipelines need shared ownership, not unconditional double-free.
+
+## State restoration is narrower than the class name suggests
+
+The inspected RenderStateSnapshot saves color/blend/depth/cull/topology-related state, but not viewport/scissor or stencil. PostPassM calls resetScissor in its final path; Renderer.resetScissor disables logical scissoring. This is not by itself proof of a vanilla-contract violation, because postprocessing may intentionally reset some state. It is a concrete integration-test boundary for nested mod UI/effects.
+
+Seed non-default scissor/viewport/stencil plus separate read/draw targets; invoke the original post-effect sequence and compare its documented/caller-required exit state with an OpenGL reference. Include failure during apply/draw. Preserve intended vanilla side effects while preventing unrelated later draws from inheriting accidental state corruption.
+
+## Mixin application is not execution proof
+
+An inject-and-cancel replacement can avoid another mod's injection-target crash while bypassing redirected/injected original-body behavior. Verify actual callbacks and original features after native postprocessing replacement; do not infer compatibility solely from a clean Mixin startup log. The downloaded Lodestone 1.6.4.1 does not itself expose a PostChain-named mixin in the inspected configuration, so an old source comment is not proof of that specific current interaction.
+
+Sources:
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/source/forge/src/main/java/net/vulkanmod/mixin/compatibility/EffectInstanceM.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/source/forge/src/main/java/net/vulkanmod/mixin/compatibility/PostPassM.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/source/forge/src/main/java/net/vulkanmod/compat/render/RenderStateSnapshot.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/source/forge/src/main/java/net/vulkanmod/vulkan/shader/GraphicsPipeline.java
+
+
+# Community compatibility candidates: inspected, not endorsed
+
+2026-10-15. Public GitHub/Codeberg research; do not treat a project's README claims as verified compatibility.
+
+## lozampy/Vulkan-map
+
+Inspected source commit f03aefbd1baacaf9135620c2075591c233dabbeb. The project targets Fabric 1.21.1, not Hari's Forge 1.20.1 target. Its render manager attempts reflective calls against `net.vulkanmod.render.VRenderSystem`; Hari's inspected implementation uses a different package/API. Failed calls are swallowed into no-ops. Its depth-safe helper sets a boolean; that alone is not an image-layout transition. It also attempts periodic global cache invalidation every 20 ticks.
+
+Conclusion: useful as a list of integration surfaces to test, not a ready Hari compatibility fix. Do not install it into the pack or copy its fallback policy. Verify actual native transitions, exception-safe nested scopes, resource ownership and API identities. Periodic global invalidation is especially unsuitable without a measured need and a resource-generation model.
+
+Source: https://github.com/lozampy/Vulkan-map/tree/f03aefbd1baacaf9135620c2075591c233dabbeb
+
+## Vulkan-Create Compat
+
+The author's page explicitly describes disabling Flywheel GPU instancing and skipping an OpenGL-specific reload operation for Fabric 26.1.2/Create Fly. It is a correctness workaround with a stated performance tradeoff. Hari already has a native Flywheel backend with published bounded feature tests, so replacing it with this workaround would discard relevant work and does not establish the user's no-loss performance goal.
+
+Source: https://www.curseforge.com/minecraft/mc-mods/vulkan-create-compat
+
+## Selection rule for additional candidates
+
+Prioritize concrete source, matching version/loader, tests of original features, typed resource lifetime and failure behavior. Reject silent no-op compatibility claims, blanket capability spoofing, dropping visual features, and timing claims made on a different scene/mod set. Reuse proven components where appropriate; do not spin up a parallel renderer merely because another repository exists.
+
+Research search coverage is not exhaustive. Source access, version availability and licenses remain explicit per candidate.
+
+
+# Compatibility development without confusing references with execution
+
+2026-10-15. Research proposal only; no gate, game profile or shipped behavior changed.
+
+## Evidence behind the proposal
+
+Static references in the inspected pack span very different workloads: TaCZ's OptiFine-specific attachment queries, Moonlight's image-export routine, ordinary stencil/scissor UI calls, and Physics rendering/storage operations. FDLib even contains source-level readback code that is unreachable behind an immediate return and absent from its compiled GL references. A raw call count is useful inventory, but it is neither a runtime profile nor a proof that all references execute during startup.
+
+## Keep separate acceptance levels
+
+1. **Discovered:** artifact/hash and potential API surfaces recorded.
+2. **Transport verified:** exact original caller successfully transformed; its argument/return contract is preserved.
+3. **Primitive verified:** native pixels/data/lifetimes validated for the API sequence.
+4. **Original feature verified:** the actual mod feature works under native Vulkan, including reload/cleanup.
+5. **Pack-qualified:** the intended complete mod set and interactions pass gameplay/correctness and matched performance criteria.
+
+Never collapse these into a single green compatible badge. An original shader/helper smoke test does not establish the whole Essential, Physics or Create feature set.
+
+## Optional development-only experiment
+
+If the current engineer judges the transformation coverage sound, an isolated fail-closed discovery mode could replace every remaining supported-to-trap callsite in a hash-pinned module with a descriptive throwing stub. It must throw before entering any real OpenGL/JNI path. This would let a narrow original-feature test reveal the first actually reached missing API rather than silently skip calls or waive an entire archive.
+
+This is not permission to bypass the native-required policy. Unaccounted reflection, method handles, dynamically loaded classes or function-pointer dispatch mean the module remains blocked. There must be no fallback OpenGL rendering, fake successful return value, missing draw, or accepted full-pack benchmark from an unqualified run. Use only disposable test profiles and a clearly labelled discovery build; production policy stays unchanged until reviewed and proven.
+
+## Practical profiling ledger
+
+For each attempted original feature record artifact and class hashes, load context, caller method, exact owner/name/descriptor, arguments relevant to resource shape, frame/phase, chosen native transport, return/error state and cleanup outcome. Aggregate counts and timings off the render thread; avoid per-call stack traces/string formatting once a site is classified. Persist only useful bounded diagnostics, not a log line for every draw.
+
+Pair this with the user's incremental pack method: dependencies first, measured baseline/addition/baseline, and explicit reason categories (load failure, native API trap, visible defect, performance regression, not yet exercised). Background GPU load and scene drift must remain attached to timing claims.
+
+## Why this may save work
+
+It directs effort toward real feature paths and exposes hidden late-loading APIs, while preserving a hard failure for genuinely untranslated behavior. It cannot prove arbitrary Java code unreachable, replace original-feature tests, or justify shipping unsupported pathways.
+
+
+## Lodestone shader descriptor follow-up
+
+The published post-effect route uses EffectInstanceM → GlslConverter/UniformParser. UniformParser recognizes sampler-prefixed types, but constructs ImageDescriptor; ImageDescriptor selects combined-image-sampler for non-storage images and resolves a VulkanImage through VTextureSelector. A samplerBuffer cannot be made correct just by implementing the glTexBuffer call while leaving this descriptor model unchanged.
+
+Separately, the custom NativeUiProgram frontend explicitly recognizes sampler2D and its UI render bridge constructs sampler2D image descriptors. Do not assume adding one token to that regex enables texel buffers. Identify which frontend the original Lodestone consumer actually reaches, then extend its resource reflection, descriptor construction, binding and lifetime together. Until supported, reject an unsupported resource kind explicitly instead of misdescribing it as a 2D image.
+
+Code references:
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/source/forge/src/main/java/net/vulkanmod/mixin/compatibility/EffectInstanceM.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/source/forge/src/main/java/net/vulkanmod/vulkan/shader/parser/UniformParser.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/source/forge/src/main/java/net/vulkanmod/vulkan/shader/descriptor/ImageDescriptor.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/vulkan/shader/NativeUiProgram.java
+
+
+## Tracking and artifact update
+
+Writable PBO remapping is tracked in [issue 3](https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/issues/3). The research manifest now contains 24 official Modrinth artifacts with release-matching SHA-512 hashes. Exact original-caller matching has been verified for three Essential classes and both Xaero PixelBuffers helper classes. These are static transport provenance checks, not whole-mod or full-pack certification. Sounds 2.2.1 adds a config image widget filter-parameter callsite; it is not evidence of an audio-loop performance problem. Loot Beams 1.2.6 remains unverified: the inspected 1.2.2 is only a version-mismatched lead.
