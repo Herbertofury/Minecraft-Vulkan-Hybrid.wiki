@@ -58,3 +58,59 @@ Hari already has a native Flywheel backend and published bounded machinery tests
 
 - https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/tree/migration/projectdump-20261004/compat/native-flywheel-backend
 - https://www.curseforge.com/minecraft/mc-mods/vulkan-create-compat
+
+
+---
+
+# High-priority candidate: PBO remap ownership and deferred readback
+
+2026-10-15. Source-audited against the published integration overlay; not reproduced on a Vulkan device and not compared with unpublished local changes.
+
+## Concrete evidence
+
+- Downloaded Xaero World Map 1.46.0 and Minimap 26.5.0 `PixelBuffers` classes exactly match the raw SHA-256 values in Hari's published NativePixelBufferSmoke fixtures. `xaero-caller-hash-match.json` records this.
+- `XaeroPixelCallers` directs these pinned methods to `NativePixelBufferApi`, including both legacy map overloads.
+- `NativePixelBufferApi.Store.retain` protects allocations from destruction while recorded GPU readers remain. However, `glMapBuffer` exposes that store's same host pointer without checking recorded readers, waiting for completion, or replacing storage for a writable map.
+- The neighboring `NativeBufferObjectApi` already has a copy-on-write `writable` helper for host writes when recordedUses is nonzero. The pixel mapping path does not call it in the inspected snapshot.
+- The existing pixel smoke test performs synchronous readback before remapping/reusing the earlier upload buffer. That wait can hide a remap-before-consumption hazard.
+
+## Why this deserves a targeted test
+
+A retained allocation can still be overwritten. Record an upload using red bytes; remap the same buffer writable before its recorded copy executes; write blue bytes; unmap and submit. Without copy-on-write or synchronization the earlier upload can see blue. Ordinary glMapBuffer promises completion of pending operations before returning its pointer. Deferring actual GPU consumption does not remove that contract.
+
+Static evidence identifies an implementation gap to investigate; it does not prove the user's observed FPS regression or crash was caused by this path.
+
+## Minimal actual-GPU regression to add
+
+1. Allocate one UNPACK PBO and two distinct destination textures A/B.
+2. Map/write red, unmap, record upload to A without readback, glFinish, mipmap submission, frame retirement or any implicit host wait.
+3. Map the same PBO WRITE_ONLY again; write blue, unmap, record upload to B.
+4. Submit once, then read back both images. Expect A red and B blue.
+5. Repeat with partial modifications, preserved prefix/suffix, old ByteBuffer reuse argument, both pinned original Xaero wrappers, two frames in flight, name deletion and numeric-ID reuse.
+6. Assert no premature frees; the old mapped view may legitimately be replaced when backing storage changes. Do not require Java object identity across a storage replacement.
+
+The accompanying `pbo_reference_model.py` passes four host-only specification tests demonstrating the aliasing hazard and copy-on-write behavior. This is not a GPU test or a Hari build qualification.
+
+## Proposed smallest repair direction
+
+Share the existing pending-reader-safe writable-storage policy across generic and pixel buffer facades, after validating target flags and preserving required VkBuffer usages. Preserve untouched bytes for legacy mapping; do not assume WRITE_ONLY means whole-buffer invalidation. Keep recorded commands on their old Store; publish the new Store for subsequent commands. Continue deferred destruction. Read-only maps must honor outstanding GPU writers. Any write invalidation, persistent mapping, unsynchronized flags or cross-thread access needs its own explicit contract.
+
+Prefer scoped waiting only where a correct storage replacement cannot be established. Avoid inserting device-wide idle into every map. Measure allocation/copy counts and frame-time cost before selecting a pooled/versioned implementation.
+
+## Follow-on acceleration: asynchronous PBO readback
+
+The current published download path flushes recorded work, submits a copy, immediately waits for its fence and performs CPU swizzling. That is conservative and easy to verify, but it gives up PBO overlap even when the caller maps later.
+
+A candidate improvement is per-Store pending completion plus deferred host visibility: queue the readback; retain image/buffer ownership; resolve only when mapping or another conflicting operation requires the data. Complete requested format conversion before host access, or use a proven GPU conversion path. Preserve command ordering when the same storage is rebound for a later GPU read. Support delete-before-completion, storage reallocation, device teardown and error recovery without dangling pointers. Ordinary client-memory readback remains synchronous.
+
+Do this only after the remap correctness test passes. Measure total wait time, submission count, bytes copied, pending depth and end-to-end frame-time distributions; do not report a faster API return alone as a faster game.
+
+## Sources
+
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/gl/NativePixelBufferApi.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/gl/NativeBufferObjectApi.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/gl/XaeroPixelCallers.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/integration/dimensions/tests/NativePixelBufferSmoke.java
+- https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glMapBuffer.xml
+
+Public source may lag the interrupted engineer's local work. Reconcile before changing code, and extend the existing smoke suite instead of creating a competing compatibility layer.
