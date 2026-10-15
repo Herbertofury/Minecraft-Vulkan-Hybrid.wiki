@@ -882,3 +882,43 @@ Its contract does not model every OpenGL pixel-store rule. Caller-side conversio
 Source: https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/source/forge/src/main/java/net/vulkanmod/vulkan/texture/TextureUploadSpan.java
 
 Original harness: span-probe/TextureSpanProbe.java. Result: texture-span-probe.json. Project source and compiled classes are excluded from the handoff archive.
+
+
+# Descriptor reuse, native ownership and uniform-growth boundaries
+
+Research addition, 2026-10-15. Source audit of published Hari commit `98a85a89cb792d1d335b095ed774cf71773126fc`, active `integration/dimensions/overlay/forge/.../shader/Pipeline.java`. Reconcile with unpublished local fixes before implementation. No GPU test or FPS gain claimed.
+
+## Existing optimization: retain it
+
+`DescriptorSets` already uses dynamic uniform offsets, per-frame descriptor sets and a last-bound resource comparison. It does NOT allocate and update a descriptor set for every draw when resources remain unchanged. `updateUniforms` still snapshots per-draw data, while `needsUpdate` compares image-view/sampler and buffer handles.
+
+The useful extra experiment is bounded reuse of previously seen resource tuples within a frame. A material sequence A/B/A/B currently advances to another set whenever the last resource tuple differs; identical consecutive A/A already avoids updates. Profile actual `vkUpdateDescriptorSets` counts, resource-tuple repetition, pool growth and CPU time first. A content-keyed cache should include layout identity/generation, descriptor type, image view, sampler when used, declared image layout, buffer identity/generation, offset/range, and pool epoch. Dynamic offsets remain per draw. Do not omit image transitions merely because a descriptor cache hits.
+
+Frame-local reuse is a smaller first experiment than bindless or descriptor-buffer migration. Reuse must preserve descriptor/resource lifetime until GPU completion. Bound the cache and invalidate on pool replacement, frame recycling, resource reload and device recreation. Reused Vulkan numeric handles alone are not durable resource identities. Preserve transparent draw order; sorting all draws by material is not a free substitute.
+
+Khronos discusses descriptor caching and larger shared buffers, but its sample's mobile performance numbers cannot predict this modpack's gains: https://docs.vulkan.org/samples/latest/samples/performance/descriptor_management/README.html
+
+## Separate concrete native-allocation ownership defect
+
+In the inspected `Pipeline.DescriptorSets.createDescriptorSets`, `MemoryUtil.memAllocLong(poolSize)` allocates the host array holding descriptor handles. On pool growth, `this.sets` is replaced without freeing that previous host allocation. `cleanUp` frees `dynamicOffsets`, but not `sets`. The Vulkan descriptor pool is separately queued for destruction, which does not release this LWJGL host allocation.
+
+Candidate repair: explicit ownership for the host handle array, freeing the previous array only after no CPU path still reads it and freeing the final array at cleanup; failure paths must also release temporary host allocations. GPU lifetime of descriptor sets/pools remains a separate deferred-destruction obligation. Do not solve this by prematurely destroying in-flight pools. Validate repeated growth, reload/close, allocation failures and idempotence. This is a source-level leak finding, not measured process leakage or the cause of the user's disk-space problem.
+
+## Correctness candidate: growth between two UBOs in one draw
+
+`updateUniforms` loops over UBOs and calls `ub.checkCapacity(alignedSize)` separately for each. `UniformBuffer.resizeBuffer` queues the old allocation and creates a new allocation; the inspected allocation path does not copy the previously written bytes. `updateDescriptorSet` subsequently obtains the current buffer ID for every UBO using the shared buffer.
+
+Therefore, if UBO A is written to the shared allocation, then UBO B triggers growth during the same draw, the descriptor writes can reference the new allocation for A even though A's bytes were written only to the old allocation. This requires multiple UBOs sharing the arena and a capacity boundary; it is not proof that the native UI's usual single-UBO path fails. Old already-recorded draws with old descriptor sets are a different lifetime case.
+
+Preferred first repair to investigate: precompute checked aligned demand per actual backing arena for the entire draw, ensure capacity once before taking offsets or writing any of that arena's UBOs, then serialize and bind. Account separately for externally supplied/own uniform buffers, whose semantics differ. Alternatively preserve required contents during growth, but copying every prior draw's data can add avoidable work. Test exact-boundary, one-byte-over, multiple blocks, mixed own/global buffers, allocation failure and previous-frame/in-flight data. Validate image/data results with the real renderer before promotion.
+
+## Descriptor types and sparse binding follow-up
+
+The generic pool builder budgets every image descriptor as COMBINED_IMAGE_SAMPLER and every buffer descriptor as UNIFORM_BUFFER_DYNAMIC. `ImageDescriptor` can describe STORAGE_IMAGE. Layout construction also indexes its compact allocation with the declared binding number. Before expanding compatibility to storage images, texture buffers or sparse bindings, construct pool budgets from actual descriptor types and map entries separately from binding numbers. This is a requirement for those extended paths, not proof that current densely assigned sampled-image shaders fail.
+
+## Source references
+
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/vulkan/shader/Pipeline.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/source/forge/src/main/java/net/vulkanmod/vulkan/memory/UniformBuffer.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/source/forge/src/main/java/net/vulkanmod/vulkan/memory/MemoryManager.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/source/forge/src/main/java/net/vulkanmod/vulkan/shader/descriptor/ImageDescriptor.java
