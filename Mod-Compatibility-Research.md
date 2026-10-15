@@ -449,3 +449,49 @@ Sources:
 - https://www.curseforge.com/minecraft/mc-mods/tacz-arcana-timeless-and-classics-guns/files/8215461
 
 No runtime profile, original-feature pass or FPS improvement has been measured.
+
+
+# Pipeline cache and allocation follow-up
+
+2026-10-15. Actual integration overlay at published commit 98a85a89cb792d1d335b095ed774cf71773126fc, rather than upstream-only source. No GPU measurements or production edits.
+
+## Existing cache is already present
+
+Pipeline already persists config/vulkanmod_pipeline_cache.bin and passes its data into vkCreatePipelineCache. GraphicsPipeline.getHandle uses a state-keyed map and creates missing variants synchronously. Therefore "add a pipeline cache" is not a new fix. Measure variant misses, creation duration and cache reuse; the useful work is safer persistence, better qualified keys and avoiding first-use compilation where possible.
+
+## One explicit native-allocation ownership defect in inspected source
+
+The legacy vertex-format branch calls getBindingDescription, which allocates VkVertexInputBindingDescription.calloc(1) without a MemoryStack. The returned buffer is attached to the create-info and no explicit free is present in that path. LWJGL documents that this overload requires explicit freeing. The neighboring attribute descriptions are stack allocated.
+
+Candidate minimal correction: allocate the binding description on the existing createGraphicsPipeline stack (pass that stack into the helper), whose lifetime covers vkCreateGraphicsPipelines. This also covers exceptional exits. The NativeVertexLayout branch is separate and must not be described as leaking through this helper. This is a small per-variant host allocation, not evidence of the user's disk-space problem or a measured large FPS loss. Verify the current local source before applying.
+
+## Render-pass identity can multiply otherwise equivalent variants
+
+PipelineState equality/hash includes the Java RenderPass object's identity. Each GraphicsPipeline retains its variant map until cleanUp. New render-pass objects can therefore create distinct map keys even when their relevant pipeline compatibility properties are equivalent. Resize/offscreen target churn is a targeted test, not an established measured leak in the current runtime.
+
+Candidate: an immutable, complete compatibility signature instead of a mutable framebuffer object identity, while keeping all existing raster/depth/stencil/blend/logic/color-mask state. For dynamic rendering, include color/depth/stencil formats, sample and view configuration, and all pipeline-affecting extension state actually used. For legacy render passes, apply Vulkan's full render-pass/subpass compatibility rules; matching only color format is insufficient. Dynamic viewport/scissor dimensions should not become artificial pipeline variants.
+
+Do not confuse pipeline reuse with framebuffer, image, descriptor or view-dependent draw-data reuse. Those still need their own identity and lifetime. A key must not mutate after insertion. Destroy evicted native variants only after recorded work retires.
+
+## Harden persistence without making startup depend on a disposable cache
+
+The inspected loader reads all bytes and passes any nonempty file as initial data. The writer writes directly to the final path. A truncated/partially written file should not be treated as valid driver cache data. Add bounded length, cache-header/device compatibility checks and application-owned integrity/version metadata; publish a completed temporary file atomically, preserving only the useful current cache rather than accumulating backups. An invalid disposable cache should be ignored before the Vulkan call and rebuilt. Genuine device/allocation errors must still be reported accurately.
+
+A compatible but different-device cache is handled by Vulkan's compatibility rules; that is distinct from corrupt bytes which fail initial-data validity requirements. Avoid overclaiming that every mismatch crashes a driver. The existing code also narrows returned cache size to int; validate size before allocation/conversion and handle changed size/VK_INCOMPLETE correctly when introducing concurrent compilation. Free temporary native buffers in finally paths.
+
+## Measurements and tests
+
+- Count pipeline variants by shader/state and render-pass compatibility signature across repeated same-format resizes, scope opens, map UI, post effects and reloads.
+- Confirm distinct formats/sample configurations never alias. Exercise dynamic and legacy rendering separately.
+- Track the legacy binding-description allocation count on successful and injected-failure pipeline creation.
+- Cold/warm cache startup and first-use frame-time distributions; isolate shader compilation from steady-state draw time.
+- Empty, truncated, oversized, old-device and concurrently published cache fixtures; cache rejection must not corrupt the pack or discard source assets.
+- Keep required draws exact. Prewarming or asynchronous compilation must not silently skip the first draw; fallback policy remains correctness-preserving.
+
+Sources:
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/vulkan/shader/GraphicsPipeline.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/vulkan/shader/Pipeline.java
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/vulkan/shader/PipelineState.java
+- https://javadoc.lwjgl.org/org/lwjgl/vulkan/VkVertexInputBindingDescription.html
+- https://docs.vulkan.org/spec/latest/chapters/renderpass.html#renderpass-compatibility
+- https://docs.vulkan.org/refpages/latest/refpages/source/VkPipelineCacheCreateInfo.html
