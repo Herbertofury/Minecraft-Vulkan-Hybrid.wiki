@@ -207,3 +207,53 @@ Sources:
 - https://github.com/google/shaderc/blob/main/libshaderc/include/shaderc/shaderc.h
 
 This probe is compiler-only. It is neither a game test nor GPU validation.
+
+
+---
+
+# Lodestone and small caller compatibility plan
+
+2026-10-15. Actual downloaded JARs inspected statically; live pack acceptance remains unverified. The older preflight is a prioritization source, not a current failure count.
+
+## Lodestone 1.6.4.1: implement a real texture-buffer path
+
+ShaderDataBuffer allocates a GL_TEXTURE_BUFFER sized as float-count × 4 bytes, associates it with GL_R32F (0x822E), uploads a float array, and selects a texture unit for the shader uniform. Its packaged helper shader fetches individual scalar values from a samplerBuffer. This is **R32F, not RGBA32F or a 2D sampled texture**.
+
+The inspected Hari function registry lists glTexBuffer as a no-op entry; the native preflight correctly does not treat that as a finished provider. Simply allowing the symbol would not implement the data path. A native Vulkan implementation should use a format-qualified buffer view and uniform-texel-buffer descriptor with the required buffer usage. Preserve the scalar indexing convention, allocated extent and resource-generation identity. Device format/texel-buffer limits must be checked explicitly.
+
+A synthetic samplerBuffer fragment shader compiled successfully with the installed host shaderc library to 704-byte SPIR-V 1.5; its image type uses buffer dimension and sampled access. This proves compiler syntax support in that library only. It does not prove Hari's shader parser, descriptor reflection or actual GPU binding works.
+
+### Smallest vertical slice
+
+- Pin the exact original ShaderDataBuffer class and packaged consumer shader before transformation.
+- Implement buffer-name → storage-generation → VkBufferView identity and texture-unit association.
+- Route the shader resource to a uniform texel buffer, not combined-image-sampler storage. Respect shader-stage usage and format support.
+- Preserve view/descriptor lifetime when a buffer's storage is replaced; a view into the previous allocation cannot silently become the new allocation.
+- Exercise upload → bind → texelFetch → reload → resized allocation → destroy, including two queued draws with distinct uploaded values.
+- Validate float arrays with nonzero/negative/fractional values and non-power-of-two lengths; prove every fetched index and out-of-range policy follows the relevant GL contract.
+- Restore prior active texture and other caller-visible state exactly as the actual caller expects. Keep safe failure for unsupported texture-buffer variants.
+
+Native smoke fixture: values [0.25, -0.5, 0.75, 2.0], fetch index 2 to a float-capable reference output. Then change a different element and verify queued old reads and new reads independently. Do not clamp the storage itself to normalized color range.
+
+## Smaller adapters worth validating first
+
+| Artifact inspected | Observed caller purpose | Needed original-feature proof |
+|---|---|---|
+| Botania 456 | Progress pie uses stencil enable/disable around masked item drawing | Correct item-shaped progress mask, depth/color writes and restoration |
+| Malum 1.6.7 | Codex content enables scissor, computes scaled screen rectangle, then disables it | Scroll/zoom/resize/GUI-scale clipping with correct coordinate origin |
+| NTGL 3.1.2 | Workbench/model UI scissor-related entrypoints | Weapon model and UI clip boundaries, state restoration |
+| Create Dragons Plus 1.11.9 | Ponder item texture captures framebuffer, viewport, blend/depth-write state before an offscreen render | Original Ponder preview at different GUI scales and correct return to main target |
+| Create Big Cannons 5.11.4 | Gas-mask overlay queries prior blend state | Overlay visibility and alpha with/without other HUD layers |
+| GuideME 20.1.15 | Document selection uses logic-op state; export has a separate texture-size query | Text selection/inversion plus export handled separately |
+| Moonlight 2.16.35 | Direct texture readback queries inspected here are in saveTextureToFile | Accurate exported image; do not call this an unconditional per-frame stall |
+| Loot Beams 1.2.2 | Particle setup redundantly enables blend alongside RenderSystem | Correct beam/particle color, alpha and depth; installed audit names 1.2.6, so this is a version-mismatched lead |
+
+Small static call counts do not prove the whole mod is easy or safe. Reuse existing tested stencil/scissor/viewport/logic-op semantics, add exact original-caller transport, and test original UI/gameplay features. Avoid broad bytecode waivers or reporting synthetic primitives as whole-mod support.
+
+## References
+- https://modrinth.com/mod/lodestonelib
+- https://github.com/LodestarMC/Lodestone
+- https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html
+- https://docs.vulkan.org/refpages/latest/refpages/source/VkBufferViewCreateInfo.html
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/compat/opengl/GlFunctionRegistry.java
+- Official release metadata and hash-verified downloads are recorded in the research manifest; no third-party binary/source is redistributed with the handoff.
