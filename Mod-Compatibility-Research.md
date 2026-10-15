@@ -175,3 +175,35 @@ Sources:
 - https://github.com/Engine-Room/Flywheel/tree/1.20.1/dev/common/src/api/java/dev/engine_room/flywheel/api/instance
 
 These are improvements to investigate, not grounds to remove Create or replace it with non-instanced rendering.
+
+
+---
+
+# Shader compiler leads reconciled against Hari
+
+2026-10-15. Supersedes the earlier upstream-only shaderc suggestions where they differ from Hari's published SPIRVUtils.
+
+## Already improved in the inspected Hari overlay
+
+- Include callback payloads use owned allocations with an explicit release callback; the earlier upstream MemoryStack-lifetime lead does not describe this implementation.
+- Compilation failures release the shaderc result through a finally block unless ownership was transferred.
+- DEBUG is false and OPTIMIZATIONS is true. Do not suggest enabling performance optimization as if it were absent.
+
+Do not spend the next engineering session repeating these completed changes. Nested include failure, resource reload and cancellation tests remain useful quality gates.
+
+## Target environment enum mismatch: real contract issue, no demonstrated gain
+
+The inspected set_target_env call passes shaderc_env_version_vulkan_1_2 in the target-environment argument. The API defines shaderc_target_env_vulkan for that slot and the version constant separately. Correcting the enum is warranted for API clarity/portability, but is not a measured performance fix.
+
+A real host-native shaderc probe compiled one minimal vertex shader with three settings. Default produced SPIR-V 1.0; the published argument pair and the corrected pair both succeeded and produced identical 752-byte SPIR-V 1.5 binaries in this installed library. The library hash and outputs are saved in shaderc-target-probe.json. This does not prove equivalence for all shaders or the Windows LWJGL-bundled shaderc version, but it rules out claiming that this call necessarily fails every compilation.
+
+## Next useful compiler work
+
+Measure duplicate source compilation and include expansion by resource-generation-qualified key before adding threads. A cache key must include final transformed source, include contents, stage/entrypoint, macros, target/options and compiler version. Preserve error identity and invalidate on reload. Coalesce identical in-flight jobs. Investigate actual compiler/options/include-state concurrency contracts before parallelizing shared static objects. Keep performance compilation off the latency-critical path only where the exact pipeline is ready before use; no missing draws or placeholder shader substitution.
+
+Sources:
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/migration/projectdump-20261004/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/vulkan/shader/SPIRVUtils.java
+- https://github.com/google/shaderc/blob/main/libshaderc/include/shaderc/env.h
+- https://github.com/google/shaderc/blob/main/libshaderc/include/shaderc/shaderc.h
+
+This probe is compiler-only. It is neither a game test nor GPU validation.
