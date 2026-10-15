@@ -495,3 +495,44 @@ Sources:
 - https://javadoc.lwjgl.org/org/lwjgl/vulkan/VkVertexInputBindingDescription.html
 - https://docs.vulkan.org/spec/latest/chapters/renderpass.html#renderpass-compatibility
 - https://docs.vulkan.org/refpages/latest/refpages/source/VkPipelineCacheCreateInfo.html
+
+
+# Sweet Calamity, Scorched Guns and Crash Assistant
+
+2026-10-15. Three more official Forge 1.20.1 JARs downloaded and SHA-512 checked against Modrinth. Research manifest now has 27 artifacts. None was loaded as a mod. Selected classes were statically decompiled.
+
+## Sweet Calamity 1.0.1: metadata query plus avoidable mesh rebuild candidate
+
+CandyCloudsProcedure's raw GL surface is texture-level width/height queries for GL_TEXTURE_2D level zero. Hari already exposes this through GlTexture.getTexLevelParameter using tracked native-image metadata. Exact caller transport should use that existing source of truth; there is no need for GPU readback, a dummy texture size, or disabling the clouds. Verify the selected shader texture really becomes the bound texture and resource-pack replacement updates dimensions.
+
+The original cloud mesh cache compares raw double x/y/z against the previous call. The builder's geometry/UV computation instead uses floor(x), floor(z), and floor(y / cloudHeight), while the draw path separately applies fractional translation. Consequently continuous wind or camera movement can trigger a close/new STATIC VertexBuffer/upload even while those mesh-driving cell values are unchanged.
+
+Candidate: key the mesh cache by the exact quantized inputs used to construct geometry, cloud mode, texture/resource generation and dimensions, plus any configurable width/height or other true builder dependency. Keep fractional motion in the existing transform. Do not simply round with integer casts: negative-coordinate floor behavior matters. Verify the entire generated vertex stream before adopting the key, including transitions above/below cloud layers. If multiple cloud layers/textures share the static buffer, identity must distinguish them rather than reuse the last layer blindly.
+
+Acceptance: byte-identical mesh data for old/new logic within a cache cell; original visuals at cell crossings, negative coordinates, fast/fancy mode, cloud-off/on, teleport, camera altitude changes and resource reload. Count builds, uploads, transient buffer retirements and frame times. This is a concrete source-level CPU/upload candidate, not a measured speedup.
+
+Class SHA-256: 428106beb8762de181088fd438816b6ff0a3b921d468debed8a4844823d58ef0.
+
+## Scorched Guns 0.5.5: preserve the pack's custom patch
+
+The pristine official artifact's direct GL scan yields a scissor helper. It converts scaled GUI coordinates into bottom-left framebuffer coordinates and clamps nonnegative extents. Reuse Hari's tested scissor implementation with exact transformed signature and test clipping at multiple GUI scales/resize, nested panels and subsequent draw-state restoration.
+
+The installed filename includes Noxviola-DimThread-Interop-v1. That custom artifact has not been obtained or hash-matched here. The pristine download is a reference, never an automatic replacement: preserve its existing interop fixes. A single direct GL method reference does not establish that all RenderSystem, buffers and original gameplay paths are qualified.
+
+Pristine RenderUtil.class SHA-256: 029fae742a4730f49c2561535e62868e5e98fd3a481fb296b75faf58426c241f.
+
+## Crash Assistant 1.11.12: diagnostics, not drawing
+
+The relevant class is inside META-INF/jarjar/crash_assistant-forge.jar. CurrentGPUDetector first checks glfwGetCurrentContext and returns if it is zero, then calls glGetString(GL_RENDERER) and posts the renderer through its diagnostic signal channel. Under a genuinely Vulkan-only context, the early return can mean missing diagnostic identity even if a symbol adapter exists.
+
+A native-aware diagnostic hook should supply the actual selected Vulkan device/backend information from the existing renderer, with the same bounded diagnostic purpose. Do not create an OpenGL context or invent an OpenGL driver string just to satisfy this detector. Missing GPU identity should be shown honestly, not misreported as a rendering incompatibility or silently blamed for FPS.
+
+Nested class SHA-256: 7b83f95de7a5112c5fc58ce907927d3e53e096fe42e26bef8a6d3cac46a0fbb4.
+
+Sources:
+- https://modrinth.com/mod/sweet-calamity/version/xghWX7Hd
+- https://modrinth.com/mod/scorched-guns-2/version/A57yER99
+- https://modrinth.com/mod/crash-assistant/version/1UfKorj6
+- https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/gl/GlTexture.java
+
+Counts are constant-pool references, not dynamic invocation counts. Downloaded payloads and decompiled implementation bodies remain private analysis materials.
