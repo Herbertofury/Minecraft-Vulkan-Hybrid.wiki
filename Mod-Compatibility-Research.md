@@ -1,3 +1,7 @@
+## Faster Forge startup
+
+[Startup Acceleration](https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/wiki/Startup-Acceleration) contains the October 15 source-backed roadmap: bounded parallel scanning, persistent artifact and shader caches, GPU texture/transfer feasibility, a concrete mipmap allocation/locality candidate and full-pack no-loss benchmark gates. Includes real reference-JAR metadata and an explicitly host-only averaging model. No launch-time or FPS gain has yet been measured for these proposals.
+
 # Compatibility coverage at a glance
 
 Snapshot: 2026-10-15. **28 official Modrinth artifacts from 23 projects downloaded and SHA-512 verified. Zero whole-mod/game/FPS qualifications performed by this cloud research.** The 21 archives named by the older full-pack preflight and four additional library targets are accounted for below, but not all exact customized binaries are available. That older preflight is not the latest worker status.
