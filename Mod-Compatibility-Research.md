@@ -371,3 +371,37 @@ Code references:
 ## Tracking and artifact update
 
 Writable PBO remapping is tracked in [issue 3](https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/issues/3). The research manifest now contains 24 official Modrinth artifacts with release-matching SHA-512 hashes. Exact original-caller matching has been verified for three Essential classes and both Xaero PixelBuffers helper classes. These are static transport provenance checks, not whole-mod or full-pack certification. Sounds 2.2.1 adds a config image widget filter-parameter callsite; it is not evidence of an audio-loop performance problem. Loot Beams 1.2.6 remains unverified: the inspected 1.2.2 is only a version-mismatched lead.
+
+
+# FDLib: two concrete redundant-work candidates
+
+2026-10-15. Verified against source commit 76e5e3159c2857208732d4acad254a4f71d2eb2f and selected classes from official FDLib 1.0.9 Forge 1.20.1. Static decompilation only; the mod was not executed.
+
+## Music restoration stays latched
+
+In FDMusicSystem.muteAllMusicBesidesFDMusic, the no-active-music branch sets musicWasPlaying=false when restoring ordinary music volume. The following volume-update block immediately sets it true again. After music has played once, subsequent unpaused client START ticks therefore keep entering the restoration block even with no active FD music. The method allocates its sound-instance list and traverses instanceToChannel; actual channel work depends on which music sources exist.
+
+This is client-tick work, not a per-frame OpenGL issue. It cannot explain the earlier single FPS sample without profiling and the required music-playback history. On a fresh session that never plays FD music, the latch starts false and does not trigger this path.
+
+A candidate minimal change is to avoid reasserting the flag in the generic volume-update block; preserve the active-music branch's true assignment and the one-time restoration branch. Verify sound-engine restart, world leave, volume changes, pause/resume, zero volume, overlapping music and new tracks. Don't replace this with deleting music synchronization.
+
+An original host-only branch model passes four checks. One active tick followed by 200 inactive ticks produces 201 update-block entries with the inspected logic versus two in the candidate model. This is control-flow evidence, not measured saved CPU time or game FPS.
+
+## Main sound volume is submitted twice
+
+FDMusicPart.getSoundInstances returns old sound instances plus main when present. setAllSoundInstancesVolume iterates that result and queues a volume update for each present channel, then separately looks up main and queues the same volume update again. Thus an available main channel receives two identical submissions per method invocation in the inspected implementation.
+
+Candidate: one pass over all intended instances, retaining fading old sounds and the main sound exactly once. Test concurrent channel retirement/replacement and fades; do not assume source IDs remain stable or remove required updates to overlapping old instances. Measure actual invocation counts and sound-executor queue depth before claiming performance impact.
+
+## Frame-scaled scheduling needs its own profile
+
+FDMusicPart's render update schedules a ChannelHandle callback to query playback offset for each active part. FDLib's cleanup also checks cached OpenAL source state at render END. At very high FPS this is a separate CPU/audio-executor workload from Vulkan. Instrument active-part count, callback enqueue/completion count, queue latency and source-cache size. If repeated pending work is proven, explore generation-qualified coalescing while preserving loop boundaries and fade timing. Blindly reducing it to 20 Hz could introduce audible timing regressions and is not an accepted fix.
+
+## Provenance
+
+- FDMusicSystem.class SHA-256: 289b475505ae014d4a2d040942ec91556fd2f4708edc80f5b1ede74b47f1a8f3
+- FDMusicPart.class SHA-256: 664fe86d058edc621e9aacb2019882dc521cbaad642c0ffc75523db2b4653d95
+- https://github.com/FINDERFEED/FDLib/blob/76e5e3159c2857208732d4acad254a4f71d2eb2f/src/main/java/com/finderfeed/fdlib/systems/music/FDMusicSystem.java
+- https://github.com/FINDERFEED/FDLib/blob/76e5e3159c2857208732d4acad254a4f71d2eb2f/src/main/java/com/finderfeed/fdlib/systems/music/FDMusicPart.java
+
+No pack changes, upstream issue submissions, local worker interruption or performance claim. Reconcile local/version state first and contribute a minimal qualified fix upstream if authorized through that workflow.
