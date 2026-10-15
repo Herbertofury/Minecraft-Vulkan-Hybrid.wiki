@@ -564,3 +564,36 @@ Sources:
 - https://modrinth.com/mod/supplementaries/version/S0TIJ1hU
 - https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/gl/GlTexture.java
 - https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/blob/98a85a89cb792d1d335b095ed774cf71773126fc/integration/dimensions/overlay/forge/src/main/java/net/vulkanmod/gl/NativePixelBufferApi.java
+
+
+# Essential screenshot browser: async context creation is a separate integration seam
+
+2026-10-15. Static inspection of the hash-verified Essential1.5.0.1 Forge1.20.1 nested payload. No screenshot upload, network operation, mod execution or user-computer change.
+
+## Exact artifact behavior
+
+MinecraftWindowedTextureProviderKt.makeUploadBackend reads the JVM property essential.async_texture_loading. It defaults true. False selects the existing NotAsyncUploadBackend before attempting shared-window/context setup. The normal async backend tries to create a hidden GLFW window and prepares an OpenGL context/capabilities on its worker. Its teardown destroys the auxiliary window via the Minecraft executor.
+
+NotAsyncUploadBackend.submit invokes work inline; it does not itself guarantee which thread called it. AsyncTextureManager constructs a PixelBufferTexture, retains content, submits upload work, releases the content after upload, and publishes completion on the Minecraft executor. PixelBufferTexture performs real allocation/upload/filter operations and exposes its UGpuTexture.
+
+## Smallest qualification experiment
+
+In an isolated native test profile, selecting the existing non-async backend with -Dessential.async_texture_loading=false can avoid the auxiliary OpenGL-context branch. This is a test switch, not proof that Essential works: every reached texture call still needs correct native transport, and the calling thread must satisfy Hari's ownership rules. Do not claim a performance win merely because the context error disappears; inline large uploads can cause UI stalls.
+
+Verify screenshot browsing, scrolling many previews, reopening, cancellation, reload and window shutdown. Count auxiliary GLFW windows/contexts and confirm none were created by this path. Test both old and newly decoded images, filtering, alpha/color layout and texture retirement. No change was made to the user's JVM properties.
+
+## Better native path
+
+Keep file reading/decoding/downsampling off-thread, but queue GPU operations through the existing renderer-owned submission path with bounded byte/work budgets. Retain or copy input pixels until the deferred upload has consumed them. The original caller releases its PixelBuffer after upload returns, so returning early without owning the bytes risks use-after-release. Publish a completed texture only when the native synchronization/lifetime contract makes it safe to sample.
+
+Cancellation must release queued buffers and avoid publishing a texture into a closed/replaced gallery. Use request generations and the actual backend reference lifetime; don't globally drain/delete other consumers' textures. Queue limits should defer work and prioritize visible items, never silently drop images or reduce image quality.
+
+This requires adapting backend lifecycle and completion semantics, not pretending GL.createCapabilities succeeded or removing render-thread assertions. The original three Essential UGpuDeviceImpl/helper pin matches do not cover this additional screenshot subsystem.
+
+## Class pins for reproducibility
+
+- AsyncUploadBackendImpl: a4ca7a0f59e35e38eaf2bf23c2b56f9934aa9b8f50c0e3741cc7eafb7493a24a
+- PixelBufferTexture: 319ed2a420795fb501d0e0d30a3ea72308a9d399aabad4572856c330c74ad214
+- MinecraftWindowedTextureProviderKt: fab6db2535848d6eec189cc77d8ba66465619e303fdf0dab2b86bd2560b01684
+
+Release provenance: https://modrinth.com/mod/essential (exact version and download hash in DOWNLOAD-MANIFEST.json). Implementation bodies remain private analysis material; compatibility work should preserve original behavior without redistributing proprietary source.
