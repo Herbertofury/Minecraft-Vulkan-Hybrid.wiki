@@ -732,3 +732,48 @@ Device-local mirrors introduce extra memory and transfer cost. Small frequently 
 ## Qualification threshold
 
 Keep original mod features, public API semantics and pixel output. Require controlled CPU/GPU timing and p95/p99 frame-time comparison, actual selected heaps and peak bytes. Reject policies that improve one synthetic transfer but regress Physics, Xaero uploads, Essential UI or long-session memory. No FPS improvement is established by this report.
+
+
+---
+
+# Native UI uniforms: an allocation-per-draw path worth profiling
+
+2026-10-15. Active overlay at published commit 98a85a89cb792d1d335b095ed774cf71773126fc, on migration/projectdump-20261004. The repository default main branch remains an older initial commit; do not accidentally build or audit main as the current published renderer. The paused worker's unpublished local changes still require reconciliation.
+
+## Concrete source path
+
+NativeUiRenderBridge.Entry.update calls GlProgram.currentNativeUniforms on each native UI/input draw. That method requests a fresh allocation and serializes every stored active uniform. NativeUiProgram.allocateUniforms delegates to SpirvUniformBlock.allocate, which uses ByteBuffer.allocateDirect(bytes); the zero-uniform branch still allocates a zero-capacity direct buffer. Matrix-derived programs additionally allocate float[16] and Matrix4f objects for the model-view-projection value each update.
+
+This is confirmed allocation behavior in the inspected source, not a measured pack bottleneck or proof of a memory leak. Superseded buffers become eligible for ordinary JVM reclamation. Direct-buffer churn may affect allocation costs and frame-time tails; determine actual invocation counts first.
+
+## Conservative first optimization
+
+Reuse a renderer-owned direct scratch buffer with exact ABI capacity and byte order. Reinitialize the required bytes and serialize the same values on each draw at first, preserving existing semantics before attempting dirty-only updates. Maintain a strong reference while ManualUBO stores its address. Avoid the zero-uniform allocation entirely only after verifying no consumer expects a source pointer when no UBO exists.
+
+The active Pipeline.updateUniforms invokes ubo.update into the selected frame uniform buffer synchronously and advances its offset. ManualUBO.update performs a memory copy from the stored source address. This supports exploring scratch reuse after the synchronous copy, but it does NOT allow overwriting GPU-visible frame storage that an earlier draw still uses. Reentrant callbacks, alternate own-buffer paths, frame rollover and any future asynchronous upload path must be considered separately.
+
+Use per-entry or otherwise explicitly owned scratch, not an unsynchronized global buffer. Free explicitly owned native allocations on the matching retirement path, or retain a bounded JVM-owned buffer; don't mix allocation/free conventions. Measure peak retained capacity if many program/layout/texture-unit entries exist.
+
+## Why dirty flags alone are risky
+
+The GlProgram getters return stored float/int arrays, so setter-only revisions may miss external array mutation. The MVP derives from RenderSystem matrices rather than only glUniform calls. Relinking changes ABI/default values, and a reused buffer can leak stale field or padding bytes if initialization differs from a fresh direct allocation.
+
+Keep full repacking initially; add revisions only after tracing every mutation and matrix source. Precomputed uniform ordinals can remove repeated storageNames.indexOf lookups without changing values, but must be tied to the linked ABI. Never cache a render-pass-dependent value by program name alone.
+
+## Actual Java evidence
+
+Compiled the unmodified pinned pure-Java SpirvUniformBlock with the host Java 21 compiler module. Source SHA-256: 15ee308b2de7872f8bc083895deb16beac556a7aa89e9a37a720293f3f1f8975.
+
+An original shaderc-generated SPIR-V fixture contains scalar, vec3, mat3, scalar-array and integer-vector fields. The actual reflection/writer produced five fields in a 144-byte block. An original harness compared fresh allocation versus cleared/reused allocation across 1,000 varied writes, including omitted-field/default cases. All bytes matched.
+
+This executes the actual isolated writer, not GlProgram, Minecraft, LWJGL uploads or the GPU. It is a correctness fixture, not a speed benchmark. Host Java 21 differs from a Java 17 pack runtime, so it is not pack-runtime qualification.
+
+Evidence: uniform-reuse-probe.json; original harness uniform-probe/UniformReuseProbe.java and fixture generator uniform-probe/make_fixture.py. The separately fetched project source and compiled class files are not included in the handoff bundle.
+
+## Accept before promotion
+
+- Matched allocation profile identifies this path as material.
+- Default values, partial arrays, integer bit patterns, matrix changes and relink remain byte-identical.
+- Two draws with different uniforms in one command buffer retain distinct GPU-visible snapshots.
+- Alternating programs, texture-unit variants, frame rollover, resize and retirement do not share stale pointers or values.
+- Validation layers and original Essential/native UI visuals pass; compare CPU time, allocation bytes and frame-time tails with the full intended pack.
