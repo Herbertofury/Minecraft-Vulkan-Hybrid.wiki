@@ -1,3 +1,40 @@
+# Compatibility coverage at a glance
+
+Snapshot: 2026-10-15. **28 official Modrinth artifacts from 23 projects downloaded and SHA-512 verified. Zero whole-mod/game/FPS qualifications performed by this cloud research.** The 21 archives named by the older full-pack preflight and four additional library targets are accounted for below, but not all exact customized binaries are available. That older preflight is not the latest worker status.
+
+| Target | Evidence and specific boundary | Next qualification |
+|---|---|---|
+| Blueprint 7.1.5 | JAR + source; animation/event/shader paths, no direct GL in initial scan | Separate CPU profile and original animation/render features |
+| CorgiLib 4.0.3.6 | JAR + source; newer version removed old ImGui integration | Verify installed version, scheduled-tick behavior and dependents |
+| Data Anchor 1.0.0.23 | JAR + source; initial scan did not identify direct graphics calls | Data/network/save lifecycle and isolated cost |
+| FDLib 1.0.9 | JAR + source; post effects and two verified redundant audio-work patterns | Audio state/fade tests and effect reload/lifetime |
+| Essential 1.5.0.1 | Nested payload; three existing caller pins match; extra screenshot backend inspected | Original UI/FBO features; native screenshot queue/context ownership |
+| Xaero World Map 1.46.0 / 1.47.0 | Pinned helper matches; PBO paths and bounded calibration waits | Queued remap correctness and actual map update behavior |
+| Xaero Minimap 26.5.0 / 26.6.0 | Pinned helper matches across versions | Original minimap render/PBO lifecycle |
+| Physics 3.0.20 | Pristine JAR; transfer storage/defrag examined | Preserve custom ProviderDetection patch; safe copy batching |
+| Botania 456 | Original stencil caller inspected | Progress pie pixels and state restoration |
+| Malum 1.6.7 | Codex scissor caller inspected | Scaled UI clipping and subsequent draws |
+| Lodestone 1.6.4.1 | Exact official hash disambiguates same-name releases; R32F samplerBuffer | Typed texel descriptors and actual consuming effect |
+| Create Dragons Plus 1.11.9 | Ponder/offscreen framebuffer-state surfaces | Ponder rendering, nested viewport/state and resize |
+| Create Big Cannons 5.11.4 | Blend-state query surface | Gas-mask overlay and original weapon effects |
+| GuideME 20.1.15 | Selection logic-op and separate exporter query | Text selection plus export correctness |
+| Moonlight 2.16.35 / 2.16.37 | Texture query/readback in inspected image-export routine | Accurate export; distinguish active rendering from tooling |
+| NTGL 3.1.2 | Workbench/model scissor surfaces | Original workbench clipping and previews |
+| Loot Beams | Only 1.2.2 JAR inspected; audit names 1.2.6 | Obtain exact 1.2.6 before transport qualification |
+| TaCZ 1.1.8 hotfix / hotfix2 | Stencil paths; extra queries behind OptiFine branch | Actual scopes, hands, attachments and active branch |
+| Supplementaries 3.1.43 / 3.1.44 | Exact older version obtained; optional ImmediatelyFast atlas mipmaps | Activation, upload ordering, colored/lighted maps |
+| Sounds 2.2.1 | Config image texture filtering | Original config UI; don't blame audio loop |
+| Scorched Guns 0.5.5 | Pristine scissor caller | Preserve installed DimThread interop patch; UI and gameplay |
+| Sweet Calamity 1.0.1 | Texture dimensions and raw-coordinate cloud mesh invalidation | Exact geometry cache key and original cloud visuals |
+| Crash Assistant 1.11.12 | Nested GPU diagnostic query guarded by GL context | Truthful Vulkan diagnostics without creating GL |
+| Arcana | Public source only; version not matched to installed 1.1.4 | Extra world/scope passes, stencil/depth and official content parity |
+| Macabre | Official release identified; download did not complete | Obtain exact custom Eye/UI/QoL replacement before analysis |
+
+Additional renderer work: existing native Create/Flywheel CPU costs, post-effect ownership, PBO lifetime, shader compiler settings and pipeline-cache/variant allocation have separate reports. None warrants removing features or substituting a different renderer.
+
+Priority: queued-PBO correctness, original-feature qualification, then measured CPU/lifetime improvements. The attachment also includes NEXT-CLOSEOUT-HANDOFF.md. The detailed findings below preserve provenance, uncertainty and acceptance criteria; no entry in this table means "fully compatible".
+
+
 # Hari compatibility research: downloaded artifacts and source audit
 Research started 2026-10-15. Static inspection only; no game, downloaded mod, or third-party build script executed. No user-computer access or changes. No FPS gains claimed.
 
