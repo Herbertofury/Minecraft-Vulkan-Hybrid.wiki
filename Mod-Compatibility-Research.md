@@ -634,3 +634,18 @@ This requires adapting backend lifecycle and completion semantics, not pretendin
 - MinecraftWindowedTextureProviderKt: fab6db2535848d6eec189cc77d8ba66465619e303fdf0dab2b86bd2560b01684
 
 Release provenance: https://modrinth.com/mod/essential (exact version and download hash in DOWNLOAD-MANIFEST.json). Implementation bodies remain private analysis material; compatibility work should preserve original behavior without redistributing proprietary source.
+
+
+## Draw-time lookup follow-up
+
+Renderer.bindGraphicsPipeline already suppresses redundant vkCmdBindPipeline calls by comparing native handles. Do not propose that as a missing optimization. It still obtains PipelineState and calls GraphicsPipeline.getHandle before the comparison; getHandle performs a map lookup. PipelineState.hashCode uses Objects.hash over several boxed integer fields plus render-pass identity. Actual allocation/CPU cost depends on JIT optimization and must be profiled.
+
+A small candidate is a per-GraphicsPipeline last-state/handle fast path or a precomputed non-allocating hash, but only after making the key genuinely immutable and confirming all writers. The inspected state integer fields are package-mutable, not final. The downloaded subset shows constructor writes, which is not proof that the full local tree has no other mutation. Clear cached handles on cleanup/rebuild and preserve all shader/layout/pass compatibility boundaries.
+
+Crucially, do NOT early-return from the entire Renderer.bindGraphicsPipeline when the pipeline handle is unchanged. The remainder applies dynamic blend constants and stencil reference/masks, which can change independently of the pipeline key. Optimize the lookup only; keep required dynamic-state checks. Tests must change only blend constants or stencil masks while reusing the same native pipeline and verify the resulting pixels.
+
+Measure getHandle/hash invocation counts, allocated bytes and CPU time at the real target scene before selecting the change. This is a CPU micro-cost candidate, not an established large FPS bottleneck.
+
+
+
+A concrete, uncompiled draft for the existing GPU suite is available at [Queued PBO Regression Draft](https://github.com/Herbertofury/Minecraft-Vulkan-Hybrid/wiki/Queued-PBO-Regression-Draft). It has not passed a GPU test.
