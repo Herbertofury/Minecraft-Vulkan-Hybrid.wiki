@@ -777,3 +777,36 @@ Evidence: uniform-reuse-probe.json; original harness uniform-probe/UniformReuseP
 - Two draws with different uniforms in one command buffer retain distinct GPU-visible snapshots.
 - Alternating programs, texture-unit variants, frame rollover, resize and retirement do not share stale pointers or values.
 - Validation layers and original Essential/native UI visuals pass; compare CPU time, allocation bytes and frame-time tails with the full intended pack.
+
+
+---
+
+# Loot Beams: render-stage correctness before small-call transport
+
+2026-10-15. The official CurseForge file page identifies 1.20.1-1.2.6 as file 5548970. A fresh cloud-browser download did not yield an artifact. Do not count it as downloaded or qualified. The existing 1.2.2 JAR remains the only downloaded pristine Loot Beams binary in this audit.
+
+The author's public 1.20.1 branch was independently retrieved at commit 36f44644cf086de9da45c1cfa2bf86cbc4a67779. Its build.gradle declares 1.20.1-1.2.5, so this is a source lead, not a verified 1.2.6 implementation. Official source: https://github.com/shiroroku/LootBeams/tree/36f44644cf086de9da45c1cfa2bf86cbc4a67779 . Release: https://www.curseforge.com/minecraft/mc-mods/loot-beams/files/5548970 .
+
+## Render-stage contract
+
+ClientSetup.onRenderNameplate collects delayed beam-render consumers. onLevelRender executes them at AFTER_PARTICLES using the event camera's transform, and clears the list at AFTER_WEATHER. LootBeamsParticleRenderType also uses a registered custom particle shader and Minecraft's buffered rendering in addition to its direct GL blend enable.
+
+Consequently, replacing the direct blend call is not enough to establish compatibility. Hari must preserve the original nameplate/event path, stage ordering, custom shader, particles, textures, depth and transparency. A missing or reordered stage can lose or repeat beams without an unsupported GL call.
+
+The delayed list is static and global in this inspected source. Nested scope/secondary world rendering is a targeted regression scenario: check whether a nested pass consumes or clears another pass's pending entries, and whether a captured buffer source belongs to the correct pass. This is a testable risk, not an observed current 1.2.6 or Hari failure.
+
+If reproduced, scope pending work by actual view/render invocation with exception-safe cleanup. Preserve world-space interpolation and original transparency ordering. Do not suppress the extra view or discard beam effects to claim compatibility.
+
+## Small CPU candidate, once the exact installed code is matched
+
+isItemInRegistryList builds a filtered stream result and parses resource identifiers on every call. Its callers include render eligibility, light override and sound filtering. Compile each configured list into namespace and exact-item match sets at the relevant configuration/registry generation, preserving empty entries, invalid-ID behavior and the existing match semantics. Reuse this classification across the same generation without caching mutable ItemStack-dependent rarity or NBT decisions as if they were item-type constants.
+
+The source already has tooltip and light caches with entity-removal cleanup. Do not report it as having no cache or add a second unbounded entity cache. Evaluate invalidation on stack/NBT/name changes and world unload before broadening reuse.
+
+## Tests and measurements
+
+- Ordinary beam, particles, resource-pack replacement, nametag and sound work independently.
+- Main world plus nested scope/view, weather changes, item removal during the frame and interrupted rendering.
+- Config changes take effect without restart or stale eligibility; unknown registry IDs keep established behavior.
+- Apotheosis installed/uninstalled and item rarity changes; version 1.2.6 explicitly advertises an Apotheosis crash fix, so do not replace it with this older source build.
+- Count pending consumers, render-stage invocations, eligibility evaluations and allocation bytes. No FPS benefit is measured here.
